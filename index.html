@@ -763,6 +763,7 @@ function render(){
 function applyTextSize(){document.documentElement.classList.remove('big','huge');if(DB.textSize==='big')document.documentElement.classList.add('big');if(DB.textSize==='huge')document.documentElement.classList.add('huge')}
 
 function backupBanner(){
+  const ib=installBanner();if(ib)return ib;
   if(isViewer())return'';
   const days=DB.lastBackup?Math.floor((Date.now()-DB.lastBackup)/864e5):null;
   if(DB.entries.length<5)return'';
@@ -1247,6 +1248,8 @@ function syncCard(){
   const r=SY.role||'off';
   return `<div class="card" id="syncCard"><h2>☁️ ซิงค์ให้ลูกชายเช็คได้ (Google Sheets)</h2>
     <div class="muted small">เครื่องร้านส่งข้อมูลขึ้น Google Sheets เองเมื่อมีเน็ต ส่วนเครื่องลูกชายเลือก "ผู้ดูแล" เพื่อดูข้อมูลชุดเดียวกัน (ไม่มีเน็ตก็ยังบันทึกได้ตามปกติ)</div>
+    <div class="kv"><span>เปิดอยู่ใน</span><b class="${IN_APP?'red':''}">${whereLabel()}</b></div>
+    ${IS_IOS&&!STANDALONE&&!IN_APP?'<div class="small orange">⚠️ บน iPhone ให้ตั้งค่าในแอปที่เปิดจากไอคอนหน้าจอโฮม การตั้งค่าใน Safari จะไม่ตามไปที่ไอคอน</div>':''}
     <label class="lb">เครื่องนี้คือ</label>
     <div class="seg" style="grid-template-columns:repeat(3,1fr)">${[['off','ไม่ซิงค์'],['owner','🏪 เครื่องร้าน<br><span class="small">(บันทึก+ส่ง)</span>'],['viewer','👀 ผู้ดูแล<br><span class="small">(ดูอย่างเดียว)</span>']].map(([k,l])=>`<button class="${r===k?'on':''}" onclick="setRole('${k}')">${l}</button>`).join('')}</div>
     ${r!=='off'?`
@@ -1514,8 +1517,35 @@ async function exportStatementPdf(name){
   }catch(e){busy(false);alertBox('สร้าง PDF ไม่สำเร็จ',esc(e.message))}
 }
 
+/* ================= Where is the app running? ================= */
+const UA=navigator.userAgent||'';
+const IN_APP=/\bLine\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|KAKAOTALK/i.test(UA);
+const IS_LINE=/\bLine\//i.test(UA);
+const IS_IOS=/iPhone|iPad|iPod/i.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const STANDALONE=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+const IS_MOBILE=/Android|iPhone|iPad|iPod/i.test(UA)||IS_IOS;
+function storageOK(){try{localStorage.setItem('_t','1');localStorage.removeItem('_t');return true}catch(e){return false}}
+function whereLabel(){return IN_APP?(IS_LINE?'เบราว์เซอร์ในแอป LINE ⚠️':'เบราว์เซอร์ในแอปแชท ⚠️'):STANDALONE?'ไอคอนแอปบนหน้าจอโฮม ✓':(IS_MOBILE?'เบราว์เซอร์ '+(IS_IOS?'Safari':'Chrome'):'เบราว์เซอร์')}
+function envGuard(){
+  if(IN_APP){
+    const ext=location.href.split('#')[0]+(location.search?'&':'?')+'openExternalBrowser=1';
+    modal(`<h3 class="red">⚠️ อย่าใช้งานในแอป LINE</h3>
+      <div>ตอนนี้แอปเปิดอยู่ในเบราว์เซอร์ของ LINE <b>ข้อมูลที่บันทึกและการตั้งค่าจะหายเมื่อปิด</b></div>
+      <div class="small" style="margin-top:10px">กดปุ่มด้านล่างเพื่อเปิดใน ${IS_IOS?'Safari':'Chrome'} แล้วติดตั้งลงหน้าจอโฮม</div>
+      <div class="acts"><a class="btn go big" href="${esc(ext)}" style="text-decoration:none">เปิดใน ${IS_IOS?'Safari':'Chrome'}</a>
+      <button class="btn" onclick="closeModal()">ใช้ต่อชั่วคราว (ข้อมูลอาจหาย)</button></div>`);
+    return;
+  }
+  if(!storageOK()){alertBox('⚠️ บันทึกข้อมูลไม่ได้','เบราว์เซอร์นี้ไม่ให้เก็บข้อมูล (อาจเป็นโหมดไม่ระบุตัวตน) กรุณาเปิดในเบราว์เซอร์ปกติ');return}
+}
+function installBanner(){
+  if(STANDALONE||!IS_MOBILE||IN_APP||DB.hideInstall)return'';
+  return `<div class="banner" style="background:#e8f1fb;border-color:#9cc0ea"><div class="grow">📲 <b>ติดตั้งแอปลงหน้าจอโฮม</b><br><span class="small">${IS_IOS?'กดปุ่มแชร์ (สี่เหลี่ยมลูกศรขึ้น) → <b>เพิ่มไปยังหน้าจอโฮม</b><br>⚠️ บน iPhone ข้อมูลใน Safari กับในไอคอนแยกกัน ให้ตั้งค่าและบันทึกจากไอคอนเท่านั้น':'กดเมนู ⋮ → <b>ติดตั้งแอป</b> หรือ <b>เพิ่มไปยังหน้าจอหลัก</b>'}</span></div>
+    <button class="btn sm" onclick="DB.hideInstall=true;save(true);render()">✕</button></div>`;
+}
+
 /* ================= Boot ================= */
-applyTextSize();go('dash');
+applyTextSize();go('dash');envGuard();
 if(isViewer())syncPull();else if(syncOn()&&SY.dirty)syncPush();
 setInterval(()=>{const t=todayISO();if(window._lastDay&&window._lastDay!==t&&S.day===window._lastDay){S.day=t;render()}window._lastDay=t},60000);window._lastDay=todayISO();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){navigator.serviceWorker.register('sw.js').catch(()=>{})}
