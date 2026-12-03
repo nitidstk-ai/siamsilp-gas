@@ -215,6 +215,7 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:14px 0}
 <div class="toast" id="toast"></div>
 <div id="pdfStage"></div>
 <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
+<input type="file" id="importFile" accept=".json,application/json" style="display:none">
 
 <script type="text/x-lib" id="lib-exceljs">/*! ExcelJS 19-10-2023 */
 
@@ -675,13 +676,13 @@ const DEFAULT_PRODUCTS=[
 let DB=load();
 function defaults(){return{shopName:'สยามศิลป์ค้าแก๊ส',prices:{4:180,7:270,15:480,48:1460},
   priceHistory:[{date:todayISO(),prices:{4:180,7:270,15:480,48:1460}}],products:JSON.parse(JSON.stringify(DEFAULT_PRODUCTS)),
-  entries:[],lastBackup:null,textSize:'normal',updatedAt:0}}
+  entries:[],lastBackup:null,textSize:'normal',updatedAt:0,brands:['ปตท','ส ย','ปิกนิก']}}
 function zq(){return{4:0,7:0,15:0,48:0}}
 /* old data: tank counts were a single number -> assign to size bought (or 15) */
 function sizeObj(v,qty){if(v&&typeof v==='object'){const o=zq();for(const s of SIZES)o[s]=+v[s]||0;return o}
   const o=zq();v=+v||0;if(!v)return o;const s=qty?SIZES.find(z=>+qty[z])||15:15;o[s]=v;return o}
 function migrate(d){
-  d=Object.assign(defaults(),d);if(!Array.isArray(d.products))d.products=JSON.parse(JSON.stringify(DEFAULT_PRODUCTS));
+  d=Object.assign(defaults(),d);if(!Array.isArray(d.brands)||!d.brands.length)d.brands=['ปตท','ส ย','ปิกนิก'];if(!Array.isArray(d.products))d.products=JSON.parse(JSON.stringify(DEFAULT_PRODUCTS));
   for(const e of d.entries){if(e.type==='pay')e.tanksReturned=sizeObj(e.tanksReturned);else{e.tanksOwed=sizeObj(e.tanksOwed,e.qty);if(!Array.isArray(e.extras))e.extras=[]}}
   return d;
 }
@@ -721,7 +722,9 @@ function ttxt(o,neg){if(!o)return'';return SIZES.filter(s=>+o[s]).map(s=>s+'ก�
 function ttxtShort(o,neg){if(!o)return'';return SIZES.filter(s=>+o[s]).map(s=>s+':'+(neg?'-':'')+o[s]).join(' ')}
 function extrasTotal(e){return (e.extras||[]).reduce((a,x)=>a+(+x.qty||0)*(+x.price||0),0)}
 function extrasTxt(e){return (e.extras||[]).filter(x=>+x.qty).map(x=>x.name+'×'+x.qty).join(', ')}
-function itemLabel(e){const x=extrasTxt(e);return (e.customer||'-')+(x?' ('+x+')':'')}
+function itemLabel(e){const x=extrasTxt(e);return (e.customer||'-')+(e.brand?' ['+e.brand+']':'')+(x?' ('+x+')':'')}
+function lastBrandOf(name){const n=normName(name).toLowerCase();let best=null;for(const e of DB.entries)if(e.brand&&normName(e.customer).toLowerCase()===n&&(!best||e.date>best.date||(e.date===best.date&&e.createdAt>best.createdAt)))best=e;return best?best.brand:null}
+function pickCustomer(n){F.customer=n;const b=lastBrandOf(n);if(b)F.brand=b;drawEntry()}
 function entriesOn(date){return DB.entries.filter(e=>e.date===date).sort((a,b)=>a.createdAt-b.createdAt)}
 function entriesIn(ym){return DB.entries.filter(e=>ymOf(e.date)===ym)}
 function sumUp(list){
@@ -889,7 +892,7 @@ function rowCells(e,no){
       <td class="num"></td><td class="num">${blank(e.cash)}</td><td class="num">${blank(e.transfer)}</td><td></td>
       <td class="small">${ttxtShort(e.tanksReturned,true)}</td><td class="num">${(+e.cash||0)+(+e.transfer||0)?'-'+money((+e.cash||0)+(+e.transfer||0)):''}</td><td class="note">${esc(e.note||'')}</td></tr>`;
   }
-  return `<tr onclick="openEntry('${e.id}')"><td class="sticky">${no}</td><td class="name">${esc(e.customer||'-')}${extrasTxt(e)?`<div class="small muted" style="font-weight:400">+ ${esc(extrasTxt(e))}</div>`:''}</td>${SIZES.map(s=>`<td>${e.qty[s]||''}</td>`).join('')}
+  return `<tr onclick="openEntry('${e.id}')"><td class="sticky">${no}</td><td class="name">${esc(e.customer||'-')}${e.brand?` <span class="badge gray">${esc(e.brand)}</span>`:''}${extrasTxt(e)?`<div class="small muted" style="font-weight:400">+ ${esc(extrasTxt(e))}</div>`:''}</td>${SIZES.map(s=>`<td>${e.qty[s]||''}</td>`).join('')}
     <td class="num"><b>${money(e.total)}</b></td><td class="num">${blank(e.cash)}</td><td class="num">${blank(e.transfer)}</td><td class="num red">${blank(e.credit)}</td>
     <td class="small">${ttxtShort(e.tanksOwed)}</td><td class="num">${blank(e.credit)}</td><td class="note">${esc(e.note||'')}</td></tr>`;
 }
@@ -901,7 +904,7 @@ function openEntry(id){
   const e=id?DB.entries.find(x=>x.id===id):null;
   const pr=e?e.unit:{...priceAt(S.day)};
   F=e?JSON.parse(JSON.stringify(e)):{id:null,type:'sale',date:S.day,customer:'',qty:zq(),unit:pr,total:0,manualTotal:false,method:'cash',cash:0,transfer:0,credit:0,tanksOwed:zq(),extras:[],note:''};
-  if(!F.extras)F.extras=[];F.tanksOwed=sizeObj(F.tanksOwed,F.qty);
+  if(!F.extras)F.extras=[];F.tanksOwed=sizeObj(F.tanksOwed,F.qty);if(!F.brand&&!e)F.brand=DB.lastBrand||DB.brands[0]||'';
   if(e&&!F.method)F.method=e.credit&&!e.cash&&!e.transfer?'credit':e.transfer&&!e.cash&&!e.credit?'transfer':(e.cash&&!e.transfer&&!e.credit?'cash':'split');
   $('entryTitle').textContent=e?'แก้ไขรายการขาย':'เพิ่มรายการขาย — '+thDate(S.day);
   drawEntry();openSheet('entrySheet');
@@ -912,7 +915,9 @@ function drawEntry(){
     <label class="lb">👤 ชื่อลูกค้า / รายการ</label>
     <input class="txt" id="fCust" list="custList" value="${esc(F.customer)}" placeholder="พิมพ์ชื่อลูกค้า เช่น ร้านป้าแดง" autocomplete="off" oninput="F.customer=this.value">
     <datalist id="custList">${customerNames().map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
-    ${names.length?`<div class="chips">${names.map(n=>`<button onclick="F.customer=this.textContent;$('fCust').value=F.customer">${esc(n)}</button>`).join('')}</div>`:''}
+    ${names.length?`<div class="chips">${names.map(n=>`<button onclick="pickCustomer(this.textContent)">${esc(n)}</button>`).join('')}</div>`:''}
+    <label class="lb">🏷️ ยี่ห้อแก๊ส</label>
+    <div class="seg" style="grid-template-columns:repeat(${Math.min(4,DB.brands.length||1)},1fr)">${DB.brands.map(b=>`<button class="${F.brand===b?'on':''}" onclick="F.brand='${esc(b).replace(/'/g,"\\'")}';F.customer=$('fCust').value;drawEntry()">${esc(b)}</button>`).join('')}</div>
     <label class="lb">🛢️ จำนวนถัง (กด + / −)</label>
     <div class="steppers">${SIZES.map(s=>`
       <div class="stp ${F.qty[s]?'has':''}" id="stp${s}"><div class="h">ถัง ${s} กก.</div><div class="p">${money(F.unit[s])} บาท/ถัง</div>
@@ -988,7 +993,8 @@ function saveEntry(){
   if(!tanksOf(F)&&!F.total&&!extrasTotal(F)){return alertBox('ยังไม่ได้ใส่สินค้า','กดปุ่ม + ที่ขนาดถัง หรือสินค้าที่ขาย')}
   if(F.method==='split'){splitCalc();if((+F.cash||0)+(+F.transfer||0)>F.total+0.001)return alertBox('ยอดชำระเกิน','เงินสด + โอน มากกว่ายอดรวม')}
   if((F.credit>0||tsum(F.tanksOwed)>0)&&!F.customer)return alertBox('กรุณาใส่ชื่อลูกค้า','รายการค้างจ่าย/ยืมถัง ต้องมีชื่อลูกค้า เพื่อตามยอดได้');
-  const rec={id:F.id||uid(),type:'sale',date:F.date,customer:F.customer,qty:{...F.qty},unit:{...F.unit},total:+F.total||0,manualTotal:!!F.manualTotal,
+  if(F.brand)DB.lastBrand=F.brand;
+  const rec={id:F.id||uid(),type:'sale',date:F.date,customer:F.customer,brand:F.brand||'',qty:{...F.qty},unit:{...F.unit},total:+F.total||0,manualTotal:!!F.manualTotal,
     method:F.method,cash:+F.cash||0,transfer:+F.transfer||0,credit:+F.credit||0,tanksOwed:sizeObj(F.tanksOwed),extras:F.extras.filter(x=>+x.qty).map(x=>({pid:x.pid,name:x.name,price:+x.price||0,qty:+x.qty})),note:(F.note||'').trim(),
     createdAt:F.createdAt||Date.now(),updatedAt:Date.now()};
   const i=DB.entries.findIndex(x=>x.id===rec.id);if(i>=0)DB.entries[i]=rec;else DB.entries.push(rec);
@@ -1097,7 +1103,7 @@ function itemRow(e,showDate){
   const q=SIZES.filter(s=>e.qty[s]).map(s=>s+'กก.×'+e.qty[s]).join(' ');
   const m=e.credit>0?(e.cash||e.transfer?'แบ่งจ่าย':'ค้างจ่าย'):(e.transfer?'โอน':'เงินสด');
   return `<button class="item" onclick="${click}"><div class="grow"><div class="t">${showDate?thDate(e.date):esc(e.customer||'-')}</div>
-    <div class="s">${q}${extrasTxt(e)?(q?' + ':'')+esc(extrasTxt(e)):''} · ${m}${tsum(e.tanksOwed)?' · ยืมถัง '+ttxt(e.tanksOwed):''}${e.note?' · '+esc(e.note):''}</div></div>
+    <div class="s">${e.brand?esc(e.brand)+' · ':''}${q}${extrasTxt(e)?(q?' + ':'')+esc(extrasTxt(e)):''} · ${m}${tsum(e.tanksOwed)?' · ยืมถัง '+ttxt(e.tanksOwed):''}${e.note?' · '+esc(e.note):''}</div></div>
     <div class="amt ${e.credit>0?'red':''}">${money(e.total)}</div></button>`;
 }
 
@@ -1150,6 +1156,10 @@ function renderPrice(){
   <div class="card"><h2>🕘 ประวัติราคา</h2>
     ${hist.map((h,i)=>`<div class="kv"><span>${thDate(h.date)}</span><b class="small">${SIZES.map(s=>s+':'+money(h.prices[s])).join(' · ')}</b>${hist.length>1?`<button class="btn sm danger" style="min-height:36px;margin-left:6px" onclick="delPrice(${DB.priceHistory.indexOf(h)})">✕</button>`:''}</div>`).join('')}
   </div>
+  <div class="card oo"><h2>🏷️ ยี่ห้อแก๊ส</h2>
+    <div class="chips">${DB.brands.map((b,i)=>`<button onclick="confirmBox('ลบยี่ห้อ ${esc(b).replace(/'/g,'')}?','รายการขายเก่ายังอยู่ครบ','ลบ',()=>{DB.brands.splice(${i},1);save();renderPrice()})">${esc(b)} ✕</button>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><input class="txt grow" id="newBrand" placeholder="ยี่ห้อใหม่" style="min-height:48px"><button class="btn sm" onclick="const v=$('newBrand').value.trim();if(v&&!DB.brands.includes(v)){DB.brands.push(v);save();renderPrice()}">➕ เพิ่ม</button></div>
+  </div>
   <div class="card oo"><h2>🧰 สินค้าอื่น / บริการ</h2>
     <div class="muted small">ใช้ในหน้าเพิ่มรายการขาย · ปิด "ใช้งาน" เพื่อซ่อนจากหน้าขาย</div>
     ${DB.products.map((p,i)=>`<div style="border-bottom:1px dashed var(--line);padding:10px 0">
@@ -1171,6 +1181,7 @@ function renderPrice(){
     <div class="kv"><span>จำนวนรายการทั้งหมด</span><b>${DB.entries.length}</b></div>
     <div class="kv"><span>สำรองล่าสุด</span><b>${DB.lastBackup?thDate(toISO(new Date(DB.lastBackup))):'ยังไม่เคย'}</b></div>
     <button class="btn warn block" style="margin-top:8px" onclick="doBackup()">💾 สำรองข้อมูล</button>
+    <button class="btn block oo" style="margin-top:8px" onclick="$('importFile').click()">📥 นำเข้าข้อมูลเดิม (เพิ่มรวมกับข้อมูลที่มี)</button>
     <button class="btn block oo" style="margin-top:8px" onclick="$('restoreFile').click()">📂 กู้คืนจากไฟล์สำรอง</button>
     <button class="btn block" style="margin-top:8px" onclick="exportAllXlsx()">📗 ส่งออกข้อมูลทั้งหมดเป็น Excel</button>
   </div>
@@ -1190,6 +1201,20 @@ function doBackup(){
   const blob=new Blob([JSON.stringify(DB,null,1)],{type:'application/json'});
   deliver(blob,'สำรองข้อมูล-แก๊ส-'+thDate(todayISO()).replace(/\//g,'-')+'.json',()=>{DB.lastBackup=Date.now();save();render()});
 }
+$('importFile').onchange=async ev=>{
+  const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  try{const d=JSON.parse(await f.text());if(!d||!Array.isArray(d.entries))throw 0;
+    const m=migrate(JSON.parse(JSON.stringify(d)));const have=new Set(DB.entries.map(e=>e.id));
+    const add=m.entries.filter(e=>!have.has(e.id));const skip=m.entries.length-add.length;
+    if(!add.length)return alertBox('ไม่มีรายการใหม่','รายการในไฟล์นี้ถูกนำเข้าไปแล้วทั้งหมด ('+skip+' รายการ)');
+    const ds=add.map(e=>e.date).sort();const r=sumUp(add);
+    confirmBox('นำเข้าข้อมูลเดิม?',`รายการใหม่ <b>${add.length}</b> รายการ (${thDate(ds[0])} – ${thDate(ds[ds.length-1])})<br>ยอดขายรวม ${money(r.sales)} บาท · ขายเชื่อ ${money(r.credit)} บาท${skip?`<br><span class="muted small">ข้าม ${skip} รายการที่มีอยู่แล้ว</span>`:''}<br><span class="small">ข้อมูลที่มีอยู่ในเครื่องจะไม่ถูกลบ</span>`,'📥 นำเข้า',()=>{
+      DB.entries.push(...add);
+      for(const h of m.priceHistory||[])if(!DB.priceHistory.some(x=>x.date===h.date))DB.priceHistory.push(h);
+      for(const b of m.brands||[])if(!DB.brands.includes(b))DB.brands.push(b);
+      save();toast('✔ นำเข้าแล้ว '+add.length+' รายการ');S.day=ds[0];go('day')});
+  }catch(e){alertBox('ไฟล์ไม่ถูกต้อง','กรุณาเลือกไฟล์ข้อมูลเดิม (.json)')}
+};
 $('restoreFile').onchange=async ev=>{
   const f=ev.target.files[0];ev.target.value='';if(!f)return;
   try{const d=JSON.parse(await f.text());if(!d||!Array.isArray(d.entries))throw 0;
@@ -1372,20 +1397,20 @@ async function exportDayXlsx(date){
 }
 function sheetEntries(wb,name,list){
   const ws=wb.addWorksheet(name);
-  const hd=['วันที่','ประเภท','ลูกค้า/รายการ','ถัง 4','ถัง 7','ถัง 15','ถัง 48','สินค้าอื่น','ยอดสินค้าอื่น','จำนวนเงินรวม','เงินสด','โอน','คงค้าง','ยืมถัง (ยังไม่คืน)','คืนถัง','หมายเหตุ'];
-  ws.columns=[12,10,26,7,7,7,7,24,12,13,11,11,11,16,14,22].map(w=>({width:w}));
+  const hd=['วันที่','ประเภท','ลูกค้า/รายการ','ถัง 4','ถัง 7','ถัง 15','ถัง 48','สินค้าอื่น','ยอดสินค้าอื่น','จำนวนเงินรวม','เงินสด','โอน','คงค้าง','ยืมถัง (ยังไม่คืน)','คืนถัง','หมายเหตุ','ยี่ห้อ'];
+  ws.columns=[12,10,26,7,7,7,7,24,12,13,11,11,11,16,14,22,10].map(w=>({width:w}));
   hd.forEach((h,i)=>xc(ws,String.fromCharCode(65+i)+'1',h,{bold:true,fill:'FFE9EEF5',wrap:true}));
   let r=2;const money_cols=[8,9,10,11,12];
   for(const e of [...list].sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt-b.createdAt)){
     const p=e.type==='pay';
     const v=[thDate(e.date),p?'รับชำระ':'ขาย',e.customer||'-',...SIZES.map(s=>p?null:(e.qty[s]||null)),p?null:(extrasTxt(e)||null),p?null:(extrasTotal(e)||null),
-      p?null:e.total,e.cash||null,e.transfer||null,p?null:(e.credit||null),p?null:(ttxt(e.tanksOwed)||null),p?(ttxt(e.tanksReturned)||null):null,e.note||null];
+      p?null:e.total,e.cash||null,e.transfer||null,p?null:(e.credit||null),p?null:(ttxt(e.tanksOwed)||null),p?(ttxt(e.tanksReturned)||null):null,e.note||null,p?null:(e.brand||null)];
     v.forEach((x,k)=>xc(ws,String.fromCharCode(65+k)+r,x,{h:[2,7,15].includes(k)?'left':(money_cols.includes(k)?'right':'center'),fmt:money_cols.includes(k)?NF:undefined,wrap:k===7}));r++;
   }
   xc(ws,'C'+r,'รวม',{bold:true,h:'left',fill:'FFFFF3E0'});
   'DEFGIJKLM'.split('').forEach(c=>xc(ws,c+r,{formula:`SUM(${c}2:${c}${r-1})`},{bold:true,h:'right',fmt:NF,fill:'FFFFF3E0'}));
   const t=sumUp(list);xc(ws,'N'+r,ttxt(t.tanksOwed)||null,{bold:true,fill:'FFFFF3E0'});xc(ws,'O'+r,ttxt(t.tanksReturned)||null,{bold:true,fill:'FFFFF3E0'});
-  ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter={from:'A1',to:'P1'};return ws;
+  ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter={from:'A1',to:'Q1'};return ws;
 }
 function sheetCustomers(wb,cs,title){
   const ws=wb.addWorksheet('สรุปลูกค้า');
@@ -1463,7 +1488,7 @@ async function exportDayPdf(date){
       const last=pi===ch.length-1;const fill=Math.max(0,(last?11:PER)-rows.length);
       const body=rows.map((e,i)=>{const no=pi*PER+i+1;
         if(e.type==='pay'){const p=(+e.cash||0)+(+e.transfer||0);return `<tr><td>${no}</td><td class="l">รับชำระ: ${esc(e.customer)}</td><td></td><td></td><td></td><td></td><td></td><td class="r">${blank(e.cash)}</td><td class="r">${blank(e.transfer)}</td><td></td><td style="font-size:12px">${ttxtShort(e.tanksReturned,true)}</td><td class="r">${p?'-'+money(p):''}</td><td class="l">${esc(e.note||'')}</td></tr>`}
-        return `<tr><td>${no}</td><td class="l">${esc(e.customer||'-')}${extrasTxt(e)?`<span style="font-size:11px;color:#444"> + ${esc(extrasTxt(e))}</span>`:''}</td>${SIZES.map(s=>`<td>${e.qty[s]||''}</td>`).join('')}<td class="r">${money(e.total)}</td><td class="r">${blank(e.cash)}</td><td class="r">${blank(e.transfer)}</td><td class="r">${blank(e.credit)}</td><td style="font-size:12px">${ttxtShort(e.tanksOwed)}</td><td class="r">${blank(e.credit)}</td><td class="l">${esc(e.note||'')}</td></tr>`}).join('')
+        return `<tr><td>${no}</td><td class="l">${esc(e.customer||'-')}${e.brand?` <span style="font-size:11px;color:#444">[${esc(e.brand)}]</span>`:''}${extrasTxt(e)?`<span style="font-size:11px;color:#444"> + ${esc(extrasTxt(e))}</span>`:''}</td>${SIZES.map(s=>`<td>${e.qty[s]||''}</td>`).join('')}<td class="r">${money(e.total)}</td><td class="r">${blank(e.cash)}</td><td class="r">${blank(e.transfer)}</td><td class="r">${blank(e.credit)}</td><td style="font-size:12px">${ttxtShort(e.tanksOwed)}</td><td class="r">${blank(e.credit)}</td><td class="l">${esc(e.note||'')}</td></tr>`}).join('')
         +Array.from({length:fill},()=>'<tr>'+'<td></td>'.repeat(13)+'</tr>').join('');
       return `<div class="pg"><h1>บันทึกรายการประจำวันที่ ${thDate(date)}</h1>
       <table><colgroup><col style="width:4%"><col style="width:22%"><col style="width:4%"><col style="width:4%"><col style="width:4%"><col style="width:4%"><col style="width:9%"><col style="width:7%"><col style="width:7%"><col style="width:7%"><col style="width:7%"><col style="width:8%"><col style="width:13%"></colgroup>
