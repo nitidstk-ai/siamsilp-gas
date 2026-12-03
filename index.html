@@ -1199,6 +1199,7 @@ $('restoreFile').onchange=async ev=>{
 
 /* ================= Cloud sync (Google Apps Script) ================= */
 const SKEY='siamsilp_sync';
+const DEFAULT_SYNC_URL='https://script.google.com/macros/s/AKfycbzfoDJQkTB5gsPpXVZR8Q5iPDy-RPBQfamOGVysdZ7M0kvpgPKQNj53RO1qmT9YdJn_/exec';
 let SY=(()=>{try{return JSON.parse(localStorage.getItem(SKEY))||{}}catch(e){return{}}})();
 function sySave(){try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}}
 function isViewer(){return SY.role==='viewer'&&!!SY.url}
@@ -1254,7 +1255,7 @@ function syncCard(){
     <div class="seg" style="grid-template-columns:repeat(3,1fr)">${[['off','ไม่ซิงค์'],['owner','🏪 เครื่องร้าน<br><span class="small">(บันทึก+ส่ง)</span>'],['viewer','👀 ผู้ดูแล<br><span class="small">(ดูอย่างเดียว)</span>']].map(([k,l])=>`<button class="${r===k?'on':''}" onclick="setRole('${k}')">${l}</button>`).join('')}</div>
     ${r!=='off'?`
     <label class="lb">ลิงก์ Web App (จาก Google Apps Script)</label>
-    <input class="txt" id="syUrl" value="${esc(SY.url||'')}" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:.85rem">
+    <input class="txt" id="syUrl" value="${esc(SY.url||DEFAULT_SYNC_URL)}" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:.85rem">
     <label class="lb">รหัสร้าน (ต้องตรงกับใน Apps Script)</label>
     <div class="row"><input class="txt grow" id="syKey" value="${esc(SY.key||'')}" placeholder="เช่น siamsilp-8x2k"><button class="btn sm" onclick="$('syKey').value='siamsilp-'+Math.random().toString(36).slice(2,8)">สุ่ม</button></div>
     <button class="btn primary block" style="margin-top:10px" onclick="saveSyncCfg()">💾 บันทึกการตั้งค่า</button>
@@ -1281,11 +1282,11 @@ function setRole(k){
   }
   SY.role=k;sySave();render();
 }
-async function saveSyncCfg(){
-  const url=$('syUrl').value.trim(),key=$('syKey').value.trim();
+async function saveSyncCfg(u,k){
+  const url=(u||$('syUrl').value).trim(),key=(k||$('syKey').value).trim();
   if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url))return alertBox('ลิงก์ไม่ถูกต้อง','ต้องเป็นลิงก์ Web App ที่ขึ้นต้นด้วย https://script.google.com/');
   if(key.length<6)return alertBox('รหัสร้านสั้นเกินไป','อย่างน้อย 6 ตัวอักษร');
-  SY.url=url;SY.key=key;SY.err='';sySave();busy(true,'กำลังทดสอบการเชื่อมต่อ...');
+  SY.url=url;SY.key=key;SY.err='';SY.setupDone=true;sySave();busy(true,'กำลังทดสอบการเชื่อมต่อ...');
   try{const j=await fetchRemote();busy(false);
     if(SY.role==='owner'){
       if(j.db&&j.db.entries.length&&!DB.entries.length){SY.remoteAt=j.at;sySave();render();
@@ -1544,8 +1545,29 @@ function installBanner(){
     <button class="btn sm" onclick="DB.hideInstall=true;save(true);render()">✕</button></div>`;
 }
 
+function firstRunSetup(){
+  if(IN_APP||SY.setupDone||SY.role)return;
+  window._fr='owner';
+  const draw=()=>modal(`<h3>☁️ ตั้งค่าครั้งแรก</h3>
+    <div class="small muted">ทำครั้งเดียว เพื่อให้ข้อมูลส่งขึ้น Google Sheets ให้ลูกชายเช็คได้</div>
+    <label class="lb">เครื่องนี้คือ</label>
+    <div class="seg2"><button class="${window._fr==='owner'?'on':''}" onclick="window._fr='owner';firstRunDraw()">🏪 เครื่องร้าน<br><span class="small">(บันทึกการขาย)</span></button>
+      <button class="${window._fr==='viewer'?'on':''}" onclick="window._fr='viewer';firstRunDraw()">👀 ผู้ดูแล<br><span class="small">(ดูอย่างเดียว)</span></button></div>
+    <label class="lb">รหัสร้าน</label>
+    <input class="txt" id="frKey" autocapitalize="off" autocomplete="off" placeholder="พิมพ์รหัสร้าน" value="${esc(window._frk||'')}" oninput="window._frk=this.value">
+    <div class="acts"><button class="btn go big" onclick="firstRunSave()">✔ บันทึก</button>
+    <button class="btn" onclick="SY.setupDone=true;sySave();closeModal()">ข้ามไปก่อน (ไม่ซิงค์)</button></div>`);
+  window.firstRunDraw=draw;draw();
+}
+async function firstRunSave(){
+  const k=($('frKey').value||'').trim();if(k.length<6){toast('กรุณาพิมพ์รหัสร้าน');return}
+  closeModal();
+  if(window._fr==='viewer'&&DB.entries.length){SY.role='viewer'}else SY.role=window._fr;
+  sySave();await saveSyncCfg(DEFAULT_SYNC_URL,k);
+}
+
 /* ================= Boot ================= */
-applyTextSize();go('dash');envGuard();
+applyTextSize();go('dash');envGuard();if(!$('modal').classList.contains('open'))firstRunSetup();
 if(isViewer())syncPull();else if(syncOn()&&SY.dirty)syncPush();
 setInterval(()=>{const t=todayISO();if(window._lastDay&&window._lastDay!==t&&S.day===window._lastDay){S.day=t;render()}window._lastDay=t},60000);window._lastDay=todayISO();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){navigator.serviceWorker.register('sw.js').catch(()=>{})}
