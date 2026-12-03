@@ -675,14 +675,14 @@ const DEFAULT_PRODUCTS=[
   {id:'p6',name:'ค่ามัดจำถัง',price:0,active:false}];
 let DB=load();
 function defaults(){return{shopName:'สยามศิลป์ค้าแก๊ส',prices:{4:180,7:270,15:480,48:1460},
-  priceHistory:[{date:todayISO(),prices:{4:180,7:270,15:480,48:1460}}],products:JSON.parse(JSON.stringify(DEFAULT_PRODUCTS)),
+  priceHistory:[{date:'2000-01-01',prices:{4:180,7:270,15:480,48:1460}}],deleted:{},products:JSON.parse(JSON.stringify(DEFAULT_PRODUCTS)),
   entries:[],lastBackup:null,textSize:'normal',updatedAt:0,brands:['ปตท','ส ย','ปิกนิก']}}
 function zq(){return{4:0,7:0,15:0,48:0}}
 /* old data: tank counts were a single number -> assign to size bought (or 15) */
 function sizeObj(v,qty){if(v&&typeof v==='object'){const o=zq();for(const s of SIZES)o[s]=+v[s]||0;return o}
   const o=zq();v=+v||0;if(!v)return o;const s=qty?SIZES.find(z=>+qty[z])||15:15;o[s]=v;return o}
 function migrate(d){
-  d=Object.assign(defaults(),d);if(!Array.isArray(d.brands)||!d.brands.length)d.brands=['ปตท','ส ย','ปิกนิก'];if(!Array.isArray(d.products))d.products=JSON.parse(JSON.stringify(DEFAULT_PRODUCTS));
+  d=Object.assign(defaults(),d);if(!d.deleted||typeof d.deleted!=='object')d.deleted={};if(!Array.isArray(d.brands)||!d.brands.length)d.brands=['ปตท','ส ย','ปิกนิก'];if(!Array.isArray(d.products))d.products=JSON.parse(JSON.stringify(DEFAULT_PRODUCTS));
   for(const e of d.entries){if(e.type==='pay')e.tanksReturned=sizeObj(e.tanksReturned);else{e.tanksOwed=sizeObj(e.tanksOwed,e.qty);if(!Array.isArray(e.extras))e.extras=[]}}
   return d;
 }
@@ -1001,7 +1001,7 @@ function saveEntry(){
   save();closeSheet('entrySheet');toast(i>=0?'✔ แก้ไขแล้ว':'✔ บันทึกแล้ว '+money(rec.total)+' บาท');render();
 }
 function delEntry(id){
-  confirmBox('ลบรายการนี้?','ลบแล้วจะกู้คืนไม่ได้','🗑️ ลบ',()=>{DB.entries=DB.entries.filter(e=>e.id!==id);save();closeSheet('entrySheet');closeSheet('genSheet');toast('ลบแล้ว');render()});
+  confirmBox('ลบรายการนี้?','ลบแล้วจะกู้คืนไม่ได้','🗑️ ลบ',()=>{DB.entries=DB.entries.filter(e=>e.id!==id);DB.deleted[id]=Date.now();save();closeSheet('entrySheet');closeSheet('genSheet');toast('ลบแล้ว');render()});
 }
 
 /* payment / tank return */
@@ -1230,25 +1230,55 @@ function sySave(){try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}}
 function isViewer(){return SY.role==='viewer'&&!!SY.url}
 function syncOn(){return SY.role==='owner'&&!!SY.url&&!!SY.key}
 function hm(t){const d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())}
-function syncMarkDirty(){if(!syncOn())return;SY.dirty=true;sySave();clearTimeout(window._sp);window._sp=setTimeout(()=>syncPush(),4000);syncBadge()}
+function syncMarkDirty(){if(!syncOn())return;SY.dirty=true;sySave();clearTimeout(window._sp);window._sp=setTimeout(()=>syncNow(),3000);syncBadge()}
 function syncBadge(){
   const b=$('syncBadge');if(!b)return;
   if(isViewer()){b.style.display='';b.innerHTML='👀 ดูอย่างเดียว<br>'+(SY.remoteAt?hm(SY.remoteAt):'-');return}
   if(!syncOn()){b.style.display='none';return}
   b.style.display='';
-  b.innerHTML=SY.err&&SY.dirty?'☁️ ⚠️<br>ส่งไม่ได้':SY.dirty?'☁️ ⏳<br>'+(navigator.onLine?'กำลังส่ง':'รอเน็ต'):'☁️ ✓<br>'+(SY.lastPush?hm(SY.lastPush):'');
+  b.innerHTML=SY.err?'☁️ ⚠️<br>ซิงค์ไม่ได้':SY.dirty?'☁️ ⏳<br>'+(navigator.onLine?'กำลังซิงค์':'รอเน็ต'):'☁️ ✓<br>'+(SY.lastSync?hm(SY.lastSync):'');
 }
-async function syncPush(manual){
+/* two-way merge: newest edit of each entry wins, deletions travel as tombstones */
+function mergeInto(L,Rm){
+  const ts=e=>e.updatedAt||e.createdAt||0;let changedLocal=false,extra=false;
+  const del=Object.assign({},L.deleted||{});
+  for(const k in Rm.deleted||{}){if(!(k in del)||Rm.deleted[k]>del[k]){del[k]=Rm.deleted[k];changedLocal=true}}
+  for(const k in L.deleted||{})if(!(Rm.deleted&&k in Rm.deleted))extra=true;
+  const map=new Map(L.entries.map(e=>[e.id,e])),rmap=new Map((Rm.entries||[]).map(e=>[e.id,e]));
+  for(const[id,re]of rmap){const le=map.get(id);if(!le||ts(re)>ts(le)){map.set(id,re);changedLocal=true}}
+  for(const[id,le]of map){const re=rmap.get(id);if(!re||ts(le)>ts(re))extra=true}
+  for(const id in del){const e=map.get(id);if(e&&del[id]>=ts(e)){map.delete(id);changedLocal=true}}
+  L.entries=[...map.values()];L.deleted=del;
+  for(const h of Rm.priceHistory||[]){if(!(h.t>0))continue;const i=L.priceHistory.findIndex(x=>x.date===h.date);
+    if(i<0){L.priceHistory.push(h);changedLocal=true}else if(h.t>(L.priceHistory[i].t||0)){L.priceHistory[i]=h;changedLocal=true}}
+  for(const h of L.priceHistory)if(h.t>0&&!(Rm.priceHistory||[]).some(x=>x.date===h.date&&(x.t||0)>=h.t))extra=true;
+  for(const b of Rm.brands||[])if(!L.brands.includes(b)){L.brands.push(b);changedLocal=true}
+  for(const pr of Rm.products||[])if(!L.products.some(x=>x.id===pr.id)){L.products.push(pr);changedLocal=true}
+  if((Rm.updatedAt||0)>(L.updatedAt||0)&&Rm.shopName&&Rm.shopName!==L.shopName){L.shopName=Rm.shopName;changedLocal=true}
+  if(changedLocal)DB.prices=priceAt(todayISO());
+  return{changedLocal,extra};
+}
+async function syncNow(manual){
   if(!syncOn())return;
-  if(!navigator.onLine){syncBadge();if(manual)toast('ไม่มีอินเทอร์เน็ต — จะส่งให้เองเมื่อมีเน็ต');return}
-  if(window._pushing)return;window._pushing=true;const at=Date.now();
+  if(!navigator.onLine){syncBadge();if(manual)toast('ไม่มีอินเทอร์เน็ต — จะซิงค์ให้เองเมื่อมีเน็ต');return}
+  if(window._syncing){window._again=true;return}window._syncing=true;const start=Date.now();
   try{
-    const res=await fetch(SY.url,{method:'POST',body:JSON.stringify({action:'push',key:SY.key,at,db:DB})});
-    const j=await res.json();if(!j.ok)throw new Error(j.error||'ผิดพลาด');
-    if((DB.updatedAt||0)<=at)SY.dirty=false;SY.lastPush=at;SY.err='';if(manual)toast('☁️ ส่งข้อมูลขึ้นคลาวด์แล้ว');
-  }catch(e){SY.err=String(e.message||e);if(manual)alertBox('ส่งข้อมูลไม่สำเร็จ','ตรวจลิงก์และรหัสร้าน<br><span class="small muted">'+esc(SY.err)+'</span>')}
-  finally{window._pushing=false;sySave();syncBadge();if(S.page==='price'&&!$('entrySheet').classList.contains('open'))refreshSyncCard()}
+    const j=await fetchRemote();let res={changedLocal:false,extra:true};
+    if(j.db&&Array.isArray(j.db.entries))res=mergeInto(DB,migrate(j.db));
+    if(res.changedLocal){save(true);if(!document.querySelector('.sheet.open')&&!$('modal').classList.contains('open'))render()}
+    if(res.extra||!j.db){
+      const at=Math.max(Date.now(),(j.at||0)+1);
+      const r=await fetch(SY.url,{method:'POST',body:JSON.stringify({action:'push',key:SY.key,at,db:DB})});
+      const k=await r.json();if(!k.ok)throw new Error(k.error||'ผิดพลาด');if(k.skipped)throw new Error('คลาวด์มีข้อมูลใหม่กว่า กำลังลองใหม่');
+      SY.lastPush=at;SY.remoteAt=at;
+    }else SY.remoteAt=j.at;
+    if((DB.updatedAt||0)<=start)SY.dirty=false;SY.lastSync=Date.now();SY.err='';
+    if(manual)toast(res.changedLocal?'✔ ซิงค์แล้ว ได้รับข้อมูลจากเครื่องอื่น':'✔ ซิงค์แล้ว');
+  }catch(e){SY.err=String(e.message||e);if(manual)alertBox('ซิงค์ไม่สำเร็จ','ตรวจอินเทอร์เน็ตและรหัสร้าน<br><span class="small muted">'+esc(SY.err)+'</span>')}
+  finally{window._syncing=false;sySave();syncBadge();if(S.page==='price'&&!$('entrySheet').classList.contains('open'))refreshSyncCard();
+    if(window._again){window._again=false;setTimeout(()=>syncNow(),500)}}
 }
+const syncPush=syncNow;
 async function fetchRemote(){
   const u=SY.url+(SY.url.includes('?')?'&':'?')+'action=pull&key='+encodeURIComponent(SY.key||'')+'&t='+Date.now();
   const res=await fetch(u);const j=await res.json();if(!j.ok)throw new Error(j.error||'ผิดพลาด');return j;
@@ -1273,11 +1303,11 @@ async function syncRestoreFromCloud(){
 function syncCard(){
   const r=SY.role||'off';
   return `<div class="card" id="syncCard"><h2>☁️ ซิงค์ให้ลูกชายเช็คได้ (Google Sheets)</h2>
-    <div class="muted small">เครื่องร้านส่งข้อมูลขึ้น Google Sheets เองเมื่อมีเน็ต ส่วนเครื่องลูกชายเลือก "ผู้ดูแล" เพื่อดูข้อมูลชุดเดียวกัน (ไม่มีเน็ตก็ยังบันทึกได้ตามปกติ)</div>
+    <div class="muted small">ตั้ง "เครื่องร้าน" ได้หลายเครื่อง ข้อมูลที่บันทึกจากทุกเครื่องจะรวมกันอัตโนมัติเมื่อมีเน็ต · "ผู้ดูแล" ดูได้อย่างเดียว · ไม่มีเน็ตก็บันทึกได้ตามปกติ</div>
     <div class="kv"><span>เปิดอยู่ใน</span><b class="${IN_APP?'red':''}">${whereLabel()}</b></div>
     ${IS_IOS&&!STANDALONE&&!IN_APP?'<div class="small orange">⚠️ บน iPhone ให้ตั้งค่าในแอปที่เปิดจากไอคอนหน้าจอโฮม การตั้งค่าใน Safari จะไม่ตามไปที่ไอคอน</div>':''}
     <label class="lb">เครื่องนี้คือ</label>
-    <div class="seg" style="grid-template-columns:repeat(3,1fr)">${[['off','ไม่ซิงค์'],['owner','🏪 เครื่องร้าน<br><span class="small">(บันทึก+ส่ง)</span>'],['viewer','👀 ผู้ดูแล<br><span class="small">(ดูอย่างเดียว)</span>']].map(([k,l])=>`<button class="${r===k?'on':''}" onclick="setRole('${k}')">${l}</button>`).join('')}</div>
+    <div class="seg" style="grid-template-columns:repeat(3,1fr)">${[['off','ไม่ซิงค์'],['owner','🏪 เครื่องร้าน<br><span class="small">(บันทึก+ซิงค์)</span>'],['viewer','👀 ผู้ดูแล<br><span class="small">(ดูอย่างเดียว)</span>']].map(([k,l])=>`<button class="${r===k?'on':''}" onclick="setRole('${k}')">${l}</button>`).join('')}</div>
     ${r!=='off'?`
     <label class="lb">ลิงก์ Web App (จาก Google Apps Script)</label>
     <input class="txt" id="syUrl" value="${esc(SY.url||DEFAULT_SYNC_URL)}" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:.85rem">
@@ -1291,10 +1321,10 @@ function syncStatusHtml(){
   if(!SY.url)return'';
   const r=SY.role;
   return `<hr class="sep">
-    ${r==='owner'?`<div class="kv"><span>ส่งล่าสุด</span><b>${SY.lastPush?thDate(toISO(new Date(SY.lastPush)))+' '+hm(SY.lastPush):'ยังไม่เคย'}</b></div>
-      <div class="kv"><span>สถานะ</span><b class="${SY.dirty?'orange':'green'}">${SY.dirty?(navigator.onLine?'มีข้อมูลรอส่ง':'รออินเทอร์เน็ต'):'✓ ส่งครบแล้ว'}</b></div>
+    ${r==='owner'?`<div class="kv"><span>ซิงค์ล่าสุด</span><b>${SY.lastSync?thDate(toISO(new Date(SY.lastSync)))+' '+hm(SY.lastSync):'ยังไม่เคย'}</b></div>
+      <div class="kv"><span>สถานะ</span><b class="${SY.dirty?'orange':'green'}">${SY.dirty?(navigator.onLine?'มีข้อมูลรอซิงค์':'รออินเทอร์เน็ต'):'✓ ข้อมูลตรงกันแล้ว'}</b></div>
       ${SY.err?`<div class="small red">⚠️ ${esc(SY.err)}</div>`:''}
-      <button class="btn go block" style="margin-top:8px" onclick="SY.dirty=true;syncPush(true)">☁️ ส่งข้อมูลตอนนี้</button>
+      <button class="btn go block" style="margin-top:8px" onclick="syncNow(true)">🔄 ซิงค์ตอนนี้</button>
       <button class="btn block" style="margin-top:8px" onclick="syncRestoreFromCloud()">📥 กู้คืนจากคลาวด์ (กรณีเปลี่ยนเครื่อง)</button>`
     :`<div class="kv"><span>ข้อมูลจากร้านล่าสุด</span><b>${SY.remoteAt?thDate(toISO(new Date(SY.remoteAt)))+' '+hm(SY.remoteAt):'-'}</b></div>
       ${SY.err?`<div class="small red">⚠️ ${esc(SY.err)}</div>`:''}
@@ -1313,17 +1343,14 @@ async function saveSyncCfg(u,k){
   if(key.length<6)return alertBox('รหัสร้านสั้นเกินไป','อย่างน้อย 6 ตัวอักษร');
   SY.url=url;SY.key=key;SY.err='';SY.setupDone=true;sySave();busy(true,'กำลังทดสอบการเชื่อมต่อ...');
   try{const j=await fetchRemote();busy(false);
-    if(SY.role==='owner'){
-      if(j.db&&j.db.entries.length&&!DB.entries.length){SY.remoteAt=j.at;sySave();render();
-        return confirmBox('พบข้อมูลบนคลาวด์','มี '+j.db.entries.length+' รายการ ต้องการโหลดมาใส่เครื่องนี้ไหม?','📥 โหลดมา',()=>{DB=migrate(j.db);save(true);SY.dirty=false;sySave();render()})}
-      SY.dirty=true;sySave();await syncPush(true);render();
+    if(SY.role==='owner'){await syncNow(true);render();
     }else{await syncPull(true);render()}
   }catch(e){busy(false);SY.err=String(e.message||e);sySave();render();alertBox('เชื่อมต่อไม่สำเร็จ','ตรวจลิงก์ / รหัสร้าน / การ Deploy ให้ "ทุกคน" เข้าถึงได้<br><span class="small muted">'+esc(SY.err)+'</span>')}
 }
-window.addEventListener('online',()=>{if(syncOn()&&SY.dirty)syncPush();if(isViewer())syncPull();syncBadge()});
+window.addEventListener('online',()=>{if(syncOn())syncNow();if(isViewer())syncPull();syncBadge()});
 window.addEventListener('offline',syncBadge);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(isViewer())syncPull();else if(syncOn()&&SY.dirty)syncPush()}});
-setInterval(()=>{if(syncOn()&&SY.dirty)syncPush();if(isViewer()&&document.visibilityState==='visible')syncPull()},120000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(isViewer())syncPull();else if(syncOn())syncNow()}});
+setInterval(()=>{if(document.visibilityState!=='visible')return;if(syncOn())syncNow();if(isViewer())syncPull()},90000);
 
 /* ================= Sheets & modals ================= */
 function openSheet(id){$(id).classList.add('open');$(id).scrollTop=0;document.body.style.overflow='hidden';history.pushState({sheet:id},'')}
@@ -1593,7 +1620,7 @@ async function firstRunSave(){
 
 /* ================= Boot ================= */
 applyTextSize();go('dash');envGuard();if(!$('modal').classList.contains('open'))firstRunSetup();
-if(isViewer())syncPull();else if(syncOn()&&SY.dirty)syncPush();
+if(isViewer())syncPull();else if(syncOn())syncNow();
 setInterval(()=>{const t=todayISO();if(window._lastDay&&window._lastDay!==t&&S.day===window._lastDay){S.day=t;render()}window._lastDay=t},60000);window._lastDay=todayISO();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script>
