@@ -138,6 +138,7 @@ label.lb{display:block;font-weight:700;margin:12px 0 6px;font-size:.95rem}
 /* sheet/modal */
 .sheet{position:fixed;inset:0;z-index:50;background:var(--bg);overflow-y:auto;overflow-x:hidden;display:none;padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 .sheet.open{display:block}
+#entrySheet{z-index:60}
 .sheet .sh{position:sticky;top:0;z-index:2;background:var(--navy);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;display:flex;align-items:center;gap:10px}
 .sheet .sh h3{margin:0;font-size:1.1rem;flex:1}
 .sheet .sh button{background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:12px;min-height:48px;padding:0 14px;font-weight:700}
@@ -214,8 +215,8 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:14px 0}
 <div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
 <div class="toast" id="toast"></div>
 <div id="pdfStage"></div>
-<input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
-<input type="file" id="importFile" accept=".json,application/json" style="display:none">
+<input type="file" id="restoreFile" style="display:none">
+<input type="file" id="importFile" style="display:none">
 
 <script type="text/x-lib" id="lib-exceljs">/*! ExcelJS 19-10-2023 */
 
@@ -707,6 +708,7 @@ function ymOf(s){return s.slice(0,7)}
 function addMonths(ym,n){let[y,m]=ym.split('-').map(Number);m+=n;while(m>12){m-=12;y++}while(m<1){m+=12;y--}return y+'-'+pad(m)}
 function money(n){n=Math.round((+n||0)*100)/100;return n.toLocaleString('th-TH',{maximumFractionDigits:2})}
 function num(v){const n=parseFloat(String(v).replace(/,/g,''));return isFinite(n)?n:0}
+function jsq(v){return esc(JSON.stringify(String(v==null?'':v)))}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
 function $(id){return document.getElementById(id)}
@@ -917,7 +919,7 @@ function drawEntry(){
     <datalist id="custList">${customerNames().map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     ${names.length?`<div class="chips">${names.map(n=>`<button onclick="pickCustomer(this.textContent)">${esc(n)}</button>`).join('')}</div>`:''}
     <label class="lb">🏷️ ยี่ห้อแก๊ส</label>
-    <div class="seg" style="grid-template-columns:repeat(${Math.min(4,DB.brands.length||1)},1fr)">${DB.brands.map(b=>`<button class="${F.brand===b?'on':''}" onclick="F.brand='${esc(b).replace(/'/g,"\\'")}';F.customer=$('fCust').value;drawEntry()">${esc(b)}</button>`).join('')}</div>
+    <div class="seg" style="grid-template-columns:repeat(${Math.min(4,DB.brands.length||1)},1fr)">${DB.brands.map(b=>`<button class="${F.brand===b?'on':''}" onclick="F.brand=${jsq(b)};F.customer=$('fCust').value;drawEntry()">${esc(b)}</button>`).join('')}</div>
     <label class="lb">🛢️ จำนวนถัง (กด + / −)</label>
     <div class="steppers">${SIZES.map(s=>`
       <div class="stp ${F.qty[s]?'has':''}" id="stp${s}"><div class="h">ถัง ${s} กก.</div><div class="p">${money(F.unit[s])} บาท/ถัง</div>
@@ -1020,7 +1022,7 @@ function drawPay(){
     <label class="lb">👤 ลูกค้า</label>
     <input class="txt" id="pCust" list="custList2" value="${esc(F.customer)}" placeholder="เลือก/พิมพ์ชื่อลูกค้า" oninput="F.customer=this.value" onchange="drawPay()">
     <datalist id="custList2">${customerNames().map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
-    ${debtors.length?`<div class="mini" style="margin-top:8px">ลูกค้าที่มียอดค้าง (แตะเพื่อเลือก)</div><div class="chips">${debtors.slice(0,10).map(c=>`<button onclick="F.customer='${esc(c.name).replace(/'/g,"\\'")}';drawPay()">${esc(c.name)} <span class="red">${money(c.debt)}</span></button>`).join('')}</div>`:''}
+    ${debtors.length?`<div class="mini" style="margin-top:8px">ลูกค้าที่มียอดค้าง (แตะเพื่อเลือก)</div><div class="chips">${debtors.slice(0,10).map(c=>`<button onclick="F.customer=${jsq(c.name)};drawPay()">${esc(c.name)} <span class="red">${money(c.debt)}</span></button>`).join('')}</div>`:''}
     ${cur?`<div class="card" style="margin-top:10px;background:#fff7ec"><div class="kv"><span>ค้างเงินอยู่</span><b class="red">${money(cur.debt)} บาท</b></div><div class="kv"><span>ค้างถังอยู่</span><b class="red">${cur.tankDebt?ttxt(cur.tankDebtBy):'0'} </b></div>
       ${cur.debt>0?`<button class="btn sm block" onclick="F.cash=${cur.debt};F.transfer=0;drawPay()">จ่ายครบทั้งหมดด้วยเงินสด (${money(cur.debt)})</button>`:''}</div>`:''}
     <label class="lb">💵 รับเงินสด (บาท)</label>
@@ -1069,7 +1071,7 @@ function renderCust(){
     ${S.custPeriod==='month'?`<div class="datebar" style="margin:10px 0 0"><button class="iconbtn" onclick="S.month=addMonths(S.month,-1);renderCust()">◀</button><div class="d">${thMonth(S.month)}</div><button class="iconbtn" onclick="S.month=addMonths(S.month,1);renderCust()">▶</button></div>`:''}
   </div>
   <div class="list">${cs.length?cs.map(c=>`
-    <button class="item" onclick="openCustomer('${esc(c.name).replace(/'/g,"\\'")}')">
+    <button class="item" onclick="openCustomer(${jsq(c.name)})">
       <div class="grow"><div class="t">${esc(c.name)}</div>
         <div class="s">${tanksOf({qty:c.psum.tanks})} ถัง · ${c.psum.bills} ครั้ง · ล่าสุด ${c.last?thDate(c.last):'-'}</div>
         <div style="margin-top:3px">${c.debt>0.001?`<span class="badge red">ค้าง ${money(c.debt)} ฿</span> `:''}${c.tankDebt>0?`<span class="badge red">ค้างถัง ${ttxtShort(c.tankDebtBy)}</span>`:''}${c.debt<=0.001&&c.tankDebt<=0?'<span class="badge green">ไม่มียอดค้าง</span>':''}</div></div>
@@ -1089,8 +1091,8 @@ function openCustomer(name){
     </div>
     <div class="card" style="margin-top:12px"><h2>🛢️ ถังที่ซื้อทั้งหมด</h2><div class="tanks">${SIZES.map(s=>`<div class="tank"><b>${c.sum.tanks[s]}</b><span>${s} กก.</span></div>`).join('')}</div>
       ${c.sum.extras?`<div class="kv" style="margin-top:8px"><span>สินค้าอื่น</span><b>${money(c.sum.extras)}</b></div>`:''}<div class="kv" style="margin-top:8px"><span>จ่ายเงินสด</span><b>${money(c.sum.cash)}</b></div><div class="kv"><span>จ่ายโอน</span><b>${money(c.sum.transfer)}</b></div></div>
-    <button class="btn go block big oo" onclick="openPay(null,'${esc(c.name).replace(/'/g,"\\'")}')">💵 รับชำระหนี้ / คืนถัง</button>
-    <div class="row" style="margin:10px 0"><button class="btn grow" onclick="exportStatementXlsx('${esc(c.name).replace(/'/g,"\\'")}')">📗 Excel</button><button class="btn grow" onclick="exportStatementPdf('${esc(c.name).replace(/'/g,"\\'")}')">📕 ใบแจ้งยอด PDF</button></div>
+    <button class="btn go block big oo" onclick="openPay(null,${jsq(c.name)})">💵 รับชำระหนี้ / คืนถัง</button>
+    <div class="row" style="margin:10px 0"><button class="btn grow" onclick="exportStatementXlsx(${jsq(c.name)})">📗 Excel</button><button class="btn grow" onclick="exportStatementPdf(${jsq(c.name)})">📕 ใบแจ้งยอด PDF</button></div>
     <h3 style="margin:14px 2px 8px;color:var(--navy)">ประวัติรายการ</h3>
     <div class="list">${list.map(e=>itemRow(e,true)).join('')}</div>`;
   openSheet('genSheet');
@@ -1157,7 +1159,7 @@ function renderPrice(){
     ${hist.map((h,i)=>`<div class="kv"><span>${thDate(h.date)}</span><b class="small">${SIZES.map(s=>s+':'+money(h.prices[s])).join(' · ')}</b>${hist.length>1?`<button class="btn sm danger" style="min-height:36px;margin-left:6px" onclick="delPrice(${DB.priceHistory.indexOf(h)})">✕</button>`:''}</div>`).join('')}
   </div>
   <div class="card oo"><h2>🏷️ ยี่ห้อแก๊ส</h2>
-    <div class="chips">${DB.brands.map((b,i)=>`<button onclick="confirmBox('ลบยี่ห้อ ${esc(b).replace(/'/g,'')}?','รายการขายเก่ายังอยู่ครบ','ลบ',()=>{DB.brands.splice(${i},1);save();renderPrice()})">${esc(b)} ✕</button>`).join('')}</div>
+    <div class="chips">${DB.brands.map((b,i)=>`<button onclick="confirmBox('ลบยี่ห้อ ${esc(String(b).replace(/['"\\]/g,''))}?','รายการขายเก่ายังอยู่ครบ','ลบ',()=>{DB.brands.splice(${i},1);save();renderPrice()})">${esc(b)} ✕</button>`).join('')}</div>
     <div class="row" style="margin-top:10px"><input class="txt grow" id="newBrand" placeholder="ยี่ห้อใหม่" style="min-height:48px"><button class="btn sm" onclick="const v=$('newBrand').value.trim();if(v&&!DB.brands.includes(v)){DB.brands.push(v);save();renderPrice()}">➕ เพิ่ม</button></div>
   </div>
   <div class="card oo"><h2>🧰 สินค้าอื่น / บริการ</h2>
@@ -1166,7 +1168,7 @@ function renderPrice(){
       <div class="row"><input class="txt grow" value="${esc(p.name)}" onchange="DB.products[${i}].name=this.value.trim()||'สินค้า';save()" style="min-height:48px">
         <input class="txt" inputmode="decimal" value="${p.price}" onfocus="this.select()" onchange="DB.products[${i}].price=num(this.value);save()" style="width:110px;min-height:48px;text-align:right"></div>
       <div class="row" style="margin-top:6px"><button class="btn sm grow ${p.active?'go':''}" onclick="DB.products[${i}].active=!DB.products[${i}].active;save();renderPrice()">${p.active?'✔ ใช้งาน':'ปิดอยู่ (แตะเพื่อเปิด)'}</button>
-        <button class="btn sm danger" onclick="confirmBox('ลบ ${esc(p.name).replace(/'/g,'')}?','รายการขายเก่ายังอยู่ครบ','ลบ',()=>{DB.products.splice(${i},1);save();renderPrice()})">🗑️</button></div></div>`).join('')}
+        <button class="btn sm danger" onclick="confirmBox('ลบ ${esc(String(p.name).replace(/['"\\]/g,''))}?','รายการขายเก่ายังอยู่ครบ','ลบ',()=>{DB.products.splice(${i},1);save();renderPrice()})">🗑️</button></div></div>`).join('')}
     <button class="btn block" style="margin-top:10px" onclick="DB.products.push({id:uid(),name:'สินค้าใหม่',price:0,active:true});save();renderPrice()">➕ เพิ่มสินค้า/บริการ</button>
   </div>
   ${syncCard()}
@@ -1365,11 +1367,19 @@ function confirmBox(t,m,ok,fn){_cb=fn;modal(`<h3>${t}</h3><div>${m||''}</div><di
 
 /* ================= File delivery ================= */
 function deliver(blob,name,after){
-  const file=new File([blob],name,{type:blob.type});
-  const canShare=navigator.canShare&&navigator.canShare({files:[file]});
-  const dl=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);closeModal();toast('✔ บันทึกไฟล์แล้ว');after&&after()};
+  const file=new File([blob],name,{type:blob.type||'application/octet-stream'});
+  let canShare=false;try{canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}))}catch(e){}
+  const dl=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},60000);closeModal();toast('✔ บันทึกไฟล์แล้ว (ดูในโฟลเดอร์ ดาวน์โหลด)');after&&after()};
+  const sh=async()=>{closeModal();try{await navigator.share({files:[file]});after&&after()}catch(e){if(e&&e.name!=='AbortError')alertBox('เปิดหน้าส่งต่อไม่ได้',esc(e.message||String(e)))}};
   if(!canShare){dl();return}
-  window._dl=dl;window._sh=async()=>{closeModal();try{await navigator.share({files:[file],title:name});after&&after()}catch(e){}};
+  window._dl=dl;window._sh=sh;
+  if(IS_IOS){
+    /* iPhone/iPad: a download link does nothing inside a home-screen app, so saving also goes through the share sheet */
+    modal(`<h3>✔ สร้างไฟล์เรียบร้อย</h3><div class="small muted" style="word-break:break-all">${esc(name)}</div>
+      <div class="acts"><button class="btn primary big" onclick="_sh()">📤 บันทึก / ส่งต่อไฟล์</button><button class="btn" onclick="closeModal()">ยกเลิก</button></div>
+      <div class="small" style="margin-top:12px;line-height:1.6">ในหน้าต่างที่ขึ้นมา:<br>• เก็บในเครื่อง → เลือก <b>บันทึกไปยังไฟล์</b><br>• ส่งให้คนอื่น → เลือก <b>LINE</b></div>`);
+    return;
+  }
   modal(`<h3>✔ สร้างไฟล์เรียบร้อย</h3><div class="small muted" style="word-break:break-all">${esc(name)}</div>
     <div class="acts"><button class="btn primary big" onclick="_sh()">📤 ส่งต่อ (LINE / อีเมล / Drive)</button>
     <button class="btn big" onclick="_dl()">⬇️ บันทึกลงเครื่อง</button><button class="btn" onclick="closeModal()">ยกเลิก</button></div>`);
